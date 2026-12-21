@@ -82,10 +82,10 @@ Temporary Items
 *.aiff
 *.aac
 
-# Test files
+# Local scratch tests. The ingest suite is tracked.
 test_*.py
 *_test.py
-tests/
+!tests/test_ingest.py
 
 # Logs
 *.log
@@ -106,3 +106,7 @@ coverage.xml
 .mypy_cache/
 .dmypy.json
 dmypy.json
+.vercel
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/

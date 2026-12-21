@@ -1,0 +1,260 @@
+openapi: 3.0.3
+info:
+  title: Voice memo audio ingest
+  version: 0.1.0
+  description: Password-gated upload that validates an audio file, transcribes it, tags it, and loads SQL plus a knowledge graph.
+servers:
+  - url: /
+paths:
+  /:
+    get:
+      summary: Upload page
+      responses:
+        "200":
+          description: Password form, or the file picker when the session cookie is present.
+          content:
+            text/html:
+              schema:
+                type: string
+  /login:
+    post:
+      summary: Start a session
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
+      responses:
+        "302":
+          description: Session cookie set. Redirects to /.
+        "401":
+          description: Password rejected.
+        "503":
+          description: Upload password is not configured.
+  /logout:
+    post:
+      summary: Clear the session cookie
+      responses:
+        "302":
+          description: Redirects to /.
+  /api/ingest/prepare:
+    post:
+      summary: Validate metadata and return a signed upload URL
+      parameters:
+        - in: cookie
+          name: ingest_session
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PrepareRequest"
+      responses:
+        "200":
+          description: File accepted for upload.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PrepareResponse"
+        "400":
+          description: Encoding, size, or hash rejected.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Missing session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Storage is not configured.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/ingest/commit:
+    post:
+      summary: Check the stored bytes, transcribe, tag, and load
+      parameters:
+        - in: cookie
+          name: ingest_session
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CommitRequest"
+      responses:
+        "200":
+          description: Transcript loaded, or an existing load reused.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Loaded"
+        "400":
+          description: Hash mismatch, bad path, or file size.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Missing session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Signed upload was not completed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Transcription confidence gate rejected the load.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Rejected"
+        "502":
+          description: Upstream transcription, tagging, or SQL write failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+components:
+  schemas:
+    PrepareRequest:
+      type: object
+      required: [filename, byte_size, content_type, sha256]
+      properties:
+        filename:
+          type: string
+        byte_size:
+          type: integer
+          minimum: 1
+          maximum: 25000000
+        content_type:
+          type: string
+        sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+    PrepareResponse:
+      type: object
+      required: [filename, byte_size, content_type, sha256, encoding, storage_path, signed_url]
+      properties:
+        filename:
+          type: string
+        byte_size:
+          type: integer
+        content_type:
+          type: string
+        sha256:
+          type: string
+        encoding:
+          type: string
+        storage_path:
+          type: string
+        signed_url:
+          type: string
+    CommitRequest:
+      type: object
+      required: [filename, content_type, sha256, storage_path]
+      properties:
+        filename:
+          type: string
+        content_type:
+          type: string
+        sha256:
+          type: string
+        storage_path:
+          type: string
+    Tags:
+      type: object
+      required: [people, ideas, projects, tasks]
+      properties:
+        people:
+          type: array
+          items:
+            type: string
+        ideas:
+          type: array
+          items:
+            type: string
+        projects:
+          type: array
+          items:
+            type: string
+        tasks:
+          type: array
+          items:
+            type: string
+    Loaded:
+      type: object
+      required: [status, sha256, transcript, tags, graph]
+      properties:
+        source_id:
+          type: string
+        sha256:
+          type: string
+        status:
+          type: string
+          enum: [loaded]
+        transcript:
+          type: string
+        language:
+          type: string
+          nullable: true
+        confidence:
+          type: number
+        tags:
+          $ref: "#/components/schemas/Tags"
+        graph:
+          type: object
+          properties:
+            ok:
+              type: boolean
+            error:
+              type: string
+            url:
+              type: string
+            name:
+              type: string
+            reused:
+              type: boolean
+        reused:
+          type: boolean
+    Rejected:
+      type: object
+      required: [status, rejection_reason]
+      properties:
+        source_id:
+          type: string
+        sha256:
+          type: string
+        status:
+          type: string
+          enum: [rejected]
+        rejection_reason:
+          type: string
+        confidence:
+          type: number
+          nullable: true
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string

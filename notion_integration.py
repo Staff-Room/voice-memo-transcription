@@ -435,6 +435,324 @@ class NotionIntegrator:
         
         return list(set(locations))  # Remove duplicates
     
+    def create_meeting_note_page(self, title: str, meeting_time: datetime, 
+                                meeting_type: str = "Meeting", duration_estimate: Optional[str] = None,
+                                transcription_data: Optional[Dict] = None, 
+                                metadata: Optional[Dict] = None) -> Dict:
+        """
+        Create a specialized meeting note page in Notion.
+        
+        Args:
+            title: Page title
+            meeting_time: When the meeting is/was scheduled
+            meeting_type: Type of meeting (Meeting, Call, Interview, etc.)
+            duration_estimate: Expected duration in minutes
+            transcription_data: Optional transcription data
+            metadata: Optional metadata
+            
+        Returns:
+            Result of the page creation
+        """
+        try:
+            print(f"Creating meeting note page: {title}")
+            
+            # Prepare meeting note data
+            meeting_data = {
+                'title': title,
+                'meeting_time': meeting_time,
+                'meeting_type': meeting_type,
+                'duration_estimate': duration_estimate,
+                'creation_date': meeting_time.isoformat(),
+                'tags': [meeting_type, 'Meeting Notes'],
+                'transcription': transcription_data.get('full_text', '') if transcription_data else '',
+                'word_count': transcription_data.get('word_count', 0) if transcription_data else 0
+            }
+            
+            # Use schema-based mapping if available
+            if self.database_schema:
+                print("🧠 Using smart schema-based mapping for meeting note")
+                mapping = self._smart_meeting_note_mapping(meeting_data)
+                page_result = self._create_meeting_page_with_mapping(meeting_data, mapping)
+            else:
+                print("📝 Using fallback meeting note creation")
+                page_result = self._create_basic_meeting_note(meeting_data)
+            
+            if page_result['success']:
+                return {
+                    'success': True,
+                    'page_id': page_result['page_id'],
+                    'page_url': page_result.get('page_url'),
+                    'page_data': meeting_data,
+                    'error': None
+                }
+            else:
+                return {
+                    'success': False,
+                    'page_id': None,
+                    'page_url': None,
+                    'page_data': meeting_data,
+                    'error': page_result.get('error', 'Unknown error creating meeting note')
+                }
+                
+        except Exception as e:
+            return {
+                'success': False,
+                'page_id': None,
+                'page_url': None,
+                'page_data': None,
+                'error': str(e)
+            }
+    
+    def _smart_meeting_note_mapping(self, meeting_data: Dict) -> Dict:
+        """Smart mapping for meeting note data to database fields."""
+        mapping = {
+            'properties': {},
+            'strategy': 'meeting_note_mapped'
+        }
+        
+        if not self.database_schema:
+            return mapping
+        
+        # Auto-detect common field patterns for meeting notes
+        for prop_name, prop_info in self.database_schema['properties'].items():
+            prop_type = prop_info['type']
+            prop_lower = prop_name.lower()
+            
+            # Title field
+            if prop_type == 'title':
+                mapping['properties'][prop_name] = {
+                    'value': meeting_data.get('title', 'Meeting Note'),
+                    'type': 'title'
+                }
+            
+            # Rich text fields for meeting content
+            elif prop_type == 'rich_text':
+                if 'agenda' in prop_lower:
+                    mapping['properties'][prop_name] = {
+                        'value': '## Agenda\n\n- [ ] \n\n## Notes\n\n\n\n## Action Items\n\n- [ ] \n\n## Follow-up\n\n',
+                        'type': 'rich_text'
+                    }
+                elif 'notes' in prop_lower or 'content' in prop_lower:
+                    meeting_template = self._generate_meeting_template(meeting_data)
+                    mapping['properties'][prop_name] = {
+                        'value': meeting_template,
+                        'type': 'rich_text'
+                    }
+                elif 'summary' in prop_lower or 'ai summary' in prop_lower:
+                    summary = f"Meeting scheduled for {meeting_data['meeting_time'].strftime('%B %d, %Y at %I:%M %p')}"
+                    if meeting_data.get('duration_estimate'):
+                        summary += f" (estimated {meeting_data['duration_estimate']} minutes)"
+                    mapping['properties'][prop_name] = {
+                        'value': summary,
+                        'type': 'rich_text'
+                    }
+            
+            # Date fields
+            elif prop_type == 'date':
+                if 'scheduled' in prop_lower or 'meeting' in prop_lower or 'date' in prop_lower:
+                    mapping['properties'][prop_name] = {
+                        'value': meeting_data['meeting_time'].isoformat(),
+                        'type': 'date'
+                    }
+            
+            # Number fields
+            elif prop_type == 'number':
+                if 'duration' in prop_lower and meeting_data.get('duration_estimate'):
+                    mapping['properties'][prop_name] = {
+                        'value': int(meeting_data['duration_estimate']),
+                        'type': 'number'
+                    }
+            
+            # Status fields
+            elif prop_type == 'status':
+                if 'status' in prop_lower:
+                    # Use a safe default status or skip if unsure
+                    mapping['properties'][prop_name] = {
+                        'value': 'Not started',  # Default status that commonly exists
+                        'type': 'status'
+                    }
+            
+            # Select fields
+            elif prop_type == 'select':
+                if 'type' in prop_lower or 'category' in prop_lower:
+                    mapping['properties'][prop_name] = {
+                        'value': meeting_data.get('meeting_type', 'Meeting'),
+                        'type': 'select'
+                    }
+            
+            # Multi-select fields (tags)
+            elif prop_type == 'multi_select':
+                if 'tag' in prop_lower or 'label' in prop_lower:
+                    mapping['properties'][prop_name] = {
+                        'value': meeting_data.get('tags', ['Meeting', 'Scheduled']),
+                        'type': 'multi_select'
+                    }
+        
+        return mapping
+    
+    def _generate_meeting_template(self, meeting_data: Dict) -> str:
+        """Generate a structured meeting note template."""
+        template = f"""# {meeting_data['title']}
+
+**Meeting Details:**
+- 📅 Date: {meeting_data['meeting_time'].strftime('%B %d, %Y')}
+- ⏰ Time: {meeting_data['meeting_time'].strftime('%I:%M %p')}
+- 📝 Type: {meeting_data.get('meeting_type', 'Meeting')}"""
+        
+        if meeting_data.get('duration_estimate'):
+            template += f"\n- ⏱️ Duration: {meeting_data['duration_estimate']} minutes"
+        
+        template += """
+
+## Agenda
+- [ ] 
+
+## Attendees
+- 
+
+## Notes
+
+
+## Action Items
+- [ ] 
+
+## Follow-up
+- [ ] 
+
+## Links & Resources
+
+"""
+        
+        return template
+    
+    def _create_meeting_page_with_mapping(self, meeting_data: Dict, mapping: Dict) -> Dict:
+        """Create a meeting note page using the smart mapping."""
+        try:
+            # Build Notion properties from mapping
+            properties = {}
+            
+            for prop_name, prop_info in mapping['properties'].items():
+                prop_type = prop_info['type']
+                value = prop_info['value']
+                
+                if not value:  # Skip empty values
+                    continue
+                
+                if prop_type == 'title':
+                    properties[prop_name] = {
+                        "title": [{"type": "text", "text": {"content": str(value)}}]
+                    }
+                elif prop_type == 'rich_text':
+                    properties[prop_name] = {
+                        "rich_text": [{"type": "text", "text": {"content": str(value)}}]
+                    }
+                elif prop_type == 'date' and value:
+                    # Format date for Notion
+                    if isinstance(value, str) and value:
+                        try:
+                            # Convert to ISO format if needed
+                            date_part = value[:10] if 'T' in value else value
+                            time_part = value[11:16] if 'T' in value and len(value) > 16 else None
+                            
+                            date_obj = {"start": date_part}
+                            if time_part:
+                                date_obj["start"] = f"{date_part}T{time_part}"
+                            
+                            properties[prop_name] = {"date": date_obj}
+                        except:
+                            pass
+                elif prop_type == 'number' and value:
+                    try:
+                        properties[prop_name] = {
+                            "number": float(value)
+                        }
+                    except (ValueError, TypeError):
+                        pass
+                elif prop_type == 'select' and value:
+                    properties[prop_name] = {
+                        "select": {"name": str(value)}
+                    }
+                elif prop_type == 'multi_select' and value:
+                    if isinstance(value, list):
+                        properties[prop_name] = {
+                            "multi_select": [{"name": str(tag)} for tag in value[:5]]  # Limit to 5
+                        }
+                elif prop_type == 'status' and value:
+                    properties[prop_name] = {
+                        "status": {"name": str(value)}
+                    }
+            
+            # Create the page
+            payload = {
+                "parent": {"database_id": self.content_database_id},
+                "properties": properties
+            }
+            
+            print(f"🔧 Creating meeting note with payload properties: {list(properties.keys())}")
+            result = self.notion.pages.create(**payload)
+            
+            print(f"✅ Meeting note created successfully!")
+            print(f"📄 Page ID: {result['id']}")
+            print(f"🔗 Page URL: {result['url']}")
+            
+            return {
+                'success': True,
+                'page_id': result['id'],
+                'page_url': result['url'],
+                'error': None
+            }
+            
+        except Exception as e:
+            return {
+                'success': False,
+                'page_id': None,
+                'page_url': None,
+                'error': str(e)
+            }
+    
+    def _create_basic_meeting_note(self, meeting_data: Dict) -> Dict:
+        """Create a basic meeting note when schema mapping is not available."""
+        try:
+            # Basic properties structure
+            properties = {
+                "Name": {
+                    "title": [{"type": "text", "text": {"content": meeting_data['title']}}]
+                }
+            }
+            
+            # Add basic content
+            template = self._generate_meeting_template(meeting_data)
+            children = [{
+                "object": "block",
+                "type": "paragraph",
+                "paragraph": {
+                    "rich_text": [{"type": "text", "text": {"content": template}}]
+                }
+            }]
+            
+            payload = {
+                "parent": {"database_id": self.content_database_id},
+                "properties": properties,
+                "children": children
+            }
+            
+            result = self.notion.pages.create(**payload)
+            
+            return {
+                'success': True,
+                'page_id': result['id'],
+                'page_url': result['url'],
+                'error': None
+            }
+            
+        except Exception as e:
+            return {
+                'success': False,
+                'page_id': None,
+                'page_url': None,
+                'error': str(e)
+            }
+    
     def test_database_connection(self) -> Dict:
         """Test if we can connect to and read the database."""
         try:

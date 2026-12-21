@@ -14,7 +14,7 @@ if [ ! -d "venv" ]; then
     echo "❌ Virtual environment not found. Please run:"
     echo "   python3 -m venv venv"
     echo "   source venv/bin/activate"
-    echo "   pip install -r requirements.txt"
+    echo "   pip install -r requirements.txt -r requirements-local.txt"
     exit 1
 fi
 
@@ -25,7 +25,7 @@ source venv/bin/activate
 # Check if dependencies are installed
 if ! python -c "import whisper" 2>/dev/null; then
     echo "❌ Whisper not installed. Installing dependencies..."
-    pip install -r requirements.txt
+    pip install -r requirements.txt -r requirements-local.txt
 fi
 
 # Check for daemon mode to adjust messaging

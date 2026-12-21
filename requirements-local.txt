@@ -1,0 +1,3 @@
+# Local Whisper only. Vercel installs requirements.txt and cannot ship torch.
+openai-whisper==20250625
+torch>=2.0.0
